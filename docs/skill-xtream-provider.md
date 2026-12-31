@@ -110,6 +110,8 @@ Not "dual portal support" in the sense of running two portals — this is about 
 - Separate `get_series` / `get_series_categories` API
 - `get_vod_streams` returns movies only; the series flag is irrelevant
 
+Only a list of series categories decides: one with entries is `native`, an empty one `vod`. Anything else (a page, nothing, `false`) stores nothing: the stored layout stays, and no row means `vod`.
+
 Clearing the cache forces re-detection. `isNativeSeriesSource()` memoizes the row for 10 minutes (`invalidateSeriesSourceCache()` after a write).
 
 ---

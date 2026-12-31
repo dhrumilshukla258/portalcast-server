@@ -1846,7 +1846,8 @@ impl Session {
         self.list(self.slot(), question, way).await
     }
 
-    /// `{js: [...]}` whichever way the portal gives them.
+    /// `{js: [...]}` whichever way the portal gives them; `{js: null}` when it gave no list, which does not say
+    /// that it has none.
     pub async fn series_groups(self: &Arc<Self>, way: Way) -> Got {
         let slot = self.slot();
         let question = self.question("series", "get_categories", Vec::new());
@@ -1857,7 +1858,7 @@ impl Session {
         } else {
             member(js, "data").filter(|data| is_list(data))
         };
-        let list = format!("{{\"js\":{}}}", list.unwrap_or("[]"));
+        let list = format!("{{\"js\":{}}}", list.unwrap_or("null"));
         Ok(Given {
             json: scoped_answer(list.into(), slot),
             slot,

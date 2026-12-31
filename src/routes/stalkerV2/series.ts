@@ -431,7 +431,13 @@ export const seriesRoutes: ServerRoute[] = [
 
         // Try native series API first (Type 2 portal)
         const nativeGroups = await serverManager.getProvider().getSeriesGroups();
-        const nativeCats = (Array.isArray(nativeGroups?.js) ? nativeGroups.js : []).filter(
+        if (!Array.isArray(nativeGroups?.js)) {
+          // A page, nothing, `false`: it says nothing of the portal's series. What is known of them stays; nothing known is "vod" everywhere.
+          logger.warn("[series-groups] the portal gave no list: its way of keeping series stays as it was");
+          if (!(await isNativeSeriesSource())) warmVodCache().catch((e) => logger.error({ err: e }, "[warm-xtream-vod]"));
+          return await readGenres("series", profileId);
+        }
+        const nativeCats = nativeGroups.js.filter(
           (ch: any) => initialConfig.playCensored || ch.censored != 1,
         );
 

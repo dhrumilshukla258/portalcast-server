@@ -1726,3 +1726,7 @@ for all its places together, not for each. That a library file has no hash is no
 gets the relayed link at once where Jellyfin's address is http, without a look at the viewer's Jellyfin login, in Node too (`catalog.ts`); in `local-files.json` that request was taken out by hand from "the web by https", the
 generator was not run. Tests: `a_failed_segment_is_asked_for_again_alone`, `a_read_ahead_others_wait_for_goes_on`, `a_segment_answered_429_is_asked_for_once_more`, `a_pause_is_what_the_provider_says_when_that_is_short`, `a_segment_waits_once_for_all_its_places`,
 `a_file_that_was_away_has_its_hash_when_it_is_back`. Not compiled or run when this was written.
+2026-12-31: a portal that answers the question for its series categories with something that is no list (a page, nothing, `false`, JSON cut off) no longer has "vod" stored for it, in Node and Rust: only a list decides, an empty one too.
+What is stored stays; with nothing stored the series are looked for among the films, which is what no row has always meant. Whoever asked gets the categories there are, without an error; the portal is asked no more often than before (such an answer is kept a minute),
+and a portal with series of its own is not warmed up after it. Tests: `no_list_of_series_decides_nothing`, `an_answer_that_is_none_changes_no_row`, `answers_match_nodes_routes`, `a_portal_is_asked_as_node_asks_it`.
+To be recorded again: gen-provider-stalker, gen-list-routes. Not compiled or run when this was written.

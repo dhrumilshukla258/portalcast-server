@@ -10,11 +10,12 @@
 //! Differences from Node, on purpose:
 //! - **An empty answer, or one that is none, changes no row.** Node's `writeGenres` and `writeChannels` delete
 //!   everything of the kind first, so an empty answer empties the table; here it is an error (500, as Node's own
-//!   failure) and the rows stay. The same for an answer that is no list, and for a list all of whose entries are
-//!   censored: nothing is stored from it.
+//!   failure) and the rows stay. The same for an answer that is no list (but for series, below), and for a list
+//!   all of whose entries are censored: nothing is stored from it.
 //! - `refresh-series-groups` stores the mode "vod" (the series are among the films) only after an answer that is
-//!   a list without a single entry. A failed question, a paused sign-in, an answer that is no list and a list of
-//!   which every entry is censored store nothing. Node stores "vod" for the last three.
+//!   a list without a single entry. A failed question, a paused sign-in and a list of which every entry is
+//!   censored store nothing; Node stores "vod" for the last. An answer that is no list stores nothing in Node
+//!   either: both answer with the categories there are.
 //! - `refresh-channels` answers `302 /api/v2/channels` (Rust's own list with the viewer's links,
 //!   channel_list.rs) where Node answers the unsorted list it made, with links. The Admin page ignores the
 //!   answer; the list is the same list a viewer gets.
@@ -28,7 +29,8 @@
 use crate::catalog_build_json::number_of;
 use crate::list_source::{ListSource, NO_SLOT, Pace, Reply};
 use crate::list_store::{
-    Empty, Genre, add_genres, genres, profile_key, remove, replace_channels, replace_genres,
+    Empty, Genre, add_genres, genres, native_series_source, profile_key, remove, replace_channels,
+    replace_genres,
 };
 use crate::list_warm::{Ctx, Missed, Ran, broken, log_missed, on_db, warm_films, warm_series};
 use crate::provider_json::{entries, is_list, member, plain_text};
@@ -275,7 +277,9 @@ async fn series_groups<S: ListSource, P: Pace>(
 ) -> Result<Said, Missed> {
     let slot = x.source.slot();
     let json = ask_for(x, "series_groups").await?;
-    let list = list_of(&json)?;
+    let Ok(list) = list_of(&json) else {
+        return series_in_doubt(x, p, slot).await;
+    };
     let all = entries(list, 0).into_iter().flatten().count();
     let kept = visible(list, p.play_censored, loosely_one)?;
     if kept.is_empty() && all > 0 {
@@ -312,15 +316,39 @@ async fn series_groups<S: ListSource, P: Pace>(
             then: Then::Series,
             changed,
         },
-        Some(own) => {
-            let rows: Vec<String> = own.iter().map(genre_json).collect();
-            Said {
-                status: 200,
-                body: format!("[{}]", rows.join(",")),
-                then: Then::Films,
-                changed,
-            }
-        }
+        Some(own) => Said {
+            status: 200,
+            body: genres_json(&own),
+            then: Then::Films,
+            changed,
+        },
+    })
+}
+
+/// The portal gave a page, nothing or `false`: some do so always, others only now and then. No row is changed:
+/// what is known of its series stays, and with nothing known they are looked for among the films (list_store.rs
+/// native_series_source), as with "vod".
+async fn series_in_doubt<S: ListSource, P: Pace>(
+    x: &Ctx<'_, S, P>,
+    p: &ProfileFacts,
+    slot: u64,
+) -> Result<Said, Missed> {
+    crate::log(json!({ "event": "series_groups_no_list" }));
+    still(x, slot)?;
+    let profile = p.profile;
+    let read = on_db(x.db, move |c| {
+        let is_native = native_series_source(c, slot)?;
+        Ok((is_native, genres(c, SHOWS, profile)?))
+    });
+    let (is_native, own) = read.await?;
+    Ok(Said {
+        status: 200,
+        body: genres_json(&own),
+        then: match is_native {
+            Some(false) => Then::Films,
+            _ => Then::Nothing,
+        },
+        changed: Changed::default(),
     })
 }
 
@@ -477,6 +505,11 @@ fn keep_source(c: &Connection, slot: u64, mode: &str, now: u64) -> rusqlite::Res
         ],
     )?;
     Ok(())
+}
+
+fn genres_json(genres: &[Genre]) -> String {
+    let rows: Vec<String> = genres.iter().map(genre_json).collect();
+    format!("[{}]", rows.join(","))
 }
 
 /// A category as `readGenres` gives it to JSON.stringify: the table's columns in their order.
@@ -690,7 +723,7 @@ mod tests {
                 steps += 1;
             }
         }
-        assert_eq!(steps, 52);
+        assert_eq!(steps, 55);
     }
 
     fn seeded() -> World {
@@ -741,10 +774,35 @@ mod tests {
                     );
                     continue;
                 }
-                assert_eq!(said.status, 500, "{route} {reply}");
+                // No list of series: what is known stays, and whoever asked sees no error.
+                let is_in_doubt = route == "refresh-series-groups" && reply["ok"].is_string();
+                let status = if is_in_doubt { 200 } else { 500 };
+                assert_eq!(said.status, status, "{route} {reply}");
                 assert_eq!(said.then, Then::Nothing, "{route} {reply}");
                 assert_eq!(rows(&world), before, "{route} {reply}");
             }
+        }
+    }
+
+    /// A portal that never gives a list of series: they are looked for among the films, whether that is stored or not.
+    #[tokio::test]
+    async fn no_list_of_series_decides_nothing() {
+        let p = ProfileFacts {
+            profile: Some(1),
+            play_censored: false,
+        };
+        for source in [None, Some("\"vod\"")] {
+            let world = World::new();
+            if let Some(source) = source {
+                write(&world.conn(), "portal_series_source", source, START).unwrap();
+            }
+            let before = rows(&world);
+            let reply = json!({ "ok": "{\"js\":null}" });
+            let said = run(&world, "refresh-series-groups", &reply, &p).await;
+            assert_eq!((said.status, said.then), (200, Then::Films), "{source:?}");
+            assert_eq!(said.body, "[]");
+            assert_eq!(said.changed, Changed::default());
+            assert_eq!(rows(&world), before, "{source:?}");
         }
     }
 

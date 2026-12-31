@@ -196,11 +196,20 @@ const CASES: Case[] = [
       { route: "refresh-series-groups", reply: { down: true }, then: "none" },
       { route: "refresh-series-groups", reply: { failed: 500 }, then: "none" },
       { route: "refresh-series-groups", reply: { failed: null }, then: "none" },
-      { route: "refresh-series-groups", reply: { ok: null }, then: "films", differs: "a null answer: Node takes it as 'no series of their own' and stores 'vod'; Rust takes it as none", rust: { status: 500, same: true, then: "none" } },
+      { route: "refresh-series-groups", reply: { ok: null }, then: "none" },
       { route: "refresh-series-groups", reply: { ok: { js: [group(6), null] } }, then: "none" },
-      { route: "refresh-series-groups", reply: { ok: { js: null } }, then: "films", differs: "an answer that is no list: Node takes it as 'no series of their own' and stores 'vod'; Rust takes it as none", rust: { status: 500, same: true, then: "none" } },
-      { route: "refresh-series-groups", reply: { ok: { js: { data: [group(1)] } } }, then: "films", differs: "as above", rust: { status: 500, same: true, then: "none" } },
+      { route: "refresh-series-groups", reply: { ok: { js: null } }, then: "none" },
+      { route: "refresh-series-groups", reply: { ok: { js: { data: [group(1)] } } }, then: "none" },
       { route: "refresh-series-groups", reply: { ok: { js: [group(1, { censored: 1 })] } }, then: "films", differs: "the portal lists series, all censored: Node stores 'vod'; Rust stores nothing", rust: { status: 500, same: true, then: "none" } },
+    ],
+  },
+  {
+    name: "series groups: no list, from a portal whose series are not its own or not known to be",
+    profile: 1, genres: [genre("1_movie_7", "movie", 1, "Seven"), genre("1_series_6", "series", 1)],
+    steps: [
+      { route: "refresh-series-groups", reply: { ok: { js: null } }, then: "films" },
+      { route: "refresh-series-groups", reply: { ok: { js: [] } }, then: "films" },
+      { route: "refresh-series-groups", reply: { ok: { js: null } }, after: HOUR, then: "films" },
     ],
   },
 ];

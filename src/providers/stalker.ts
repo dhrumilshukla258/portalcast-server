@@ -1123,11 +1123,11 @@ export class StalkerAPI implements IProvider {
       type: "series",
       action: "get_categories",
     });
-    // Portal may return { js: [...] } or { js: { data: [...] } }
+    // Portal may return { js: [...] } or { js: { data: [...] } }. null: it gave no list, which does not say that it has none.
     const raw = response?.js;
-    const arr: Genre[] = Array.isArray(raw) ? raw
+    const arr: Genre[] | null = Array.isArray(raw) ? raw
       : Array.isArray(raw?.data) ? raw.data
-      : [];
+      : null;
     return { js: arr } as Data<Genre[]>;
   }
 
