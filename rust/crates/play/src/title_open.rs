@@ -1488,8 +1488,9 @@ where
     /// An episode's file: from the part the episode came from, else from each in turn.
     async fn episode_file(&self, asked: &Asked, sources: Vec<Source>) -> Result<Got, Left> {
         let episode = asked.episode.clone().unwrap_or_default();
+        // Episode ids are not the provider's own across shows: only a part of this season counts.
         let known = self.titles.memory().episodes.get(&episode);
-        let known = match known {
+        let known = match known.filter(|source| sources.contains(source)) {
             Some(source) => Some(source),
             None => self.source_in_kept(episode, sources.clone()).await?,
         };
@@ -2017,6 +2018,36 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(200)).await;
             assert_eq!(node.0.lock().unwrap().len(), told, "slot {slot}");
         }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_episode_is_not_asked_of_another_shows_part() {
+        let (titles, door, step, folder) = first_step("part", 0);
+        let other = Source {
+            part: "10".into(),
+            season: "1".into(),
+        };
+        let list = objects(r#"[{"id":"1"}]"#).unwrap();
+        titles.memory().episodes(&list, &other);
+        let secret = Secret::from_value("the secret of this test");
+        let query = "movieId=5&seasonId=m:1:20.1~21.1&episodeId=1";
+        let asked = Asked::read("/api/v2/series", Some(query)).unwrap();
+        let answer = titles.answer(
+            asked,
+            ctx(&step, &secret, true),
+            door.clone(),
+            Told::default(),
+        );
+        let _ = answer.await;
+        let asked = door.asked.lock().unwrap();
+        let parts: Vec<&str> = asked
+            .iter()
+            .filter_map(|(_, args)| args["movieId"].as_str())
+            .collect();
+        assert_eq!(parts.first(), Some(&"20"), "{parts:?}");
+        assert!(!parts.contains(&"10"), "{parts:?}");
+        drop(asked);
         let _ = std::fs::remove_dir_all(folder);
     }
 

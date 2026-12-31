@@ -175,8 +175,10 @@ async function mergedEpisodes(inner: Handler, request: Request, h: ResponseToolk
 /** An episode's file: from the part it came from (known, else each part in turn). */
 async function episodeFile(inner: Handler, request: Request, h: ResponseToolkit, sources: SeasonSource[]) {
   const q = request.query as any;
-  const known = episodeSource.get(String(q.episodeId));
-  const order = known ? [known, ...sources.filter((s) => s.part !== known.part || s.season !== known.season)] : sources;
+  // Episode ids are not the provider's own across shows: only a part of this season counts.
+  const seen = episodeSource.get(String(q.episodeId));
+  const known = sources.find((s) => s.part === seen?.part && s.season === seen?.season);
+  const order = known ? [known, ...sources.filter((s) => s !== known)] : sources;
   let last: any = null;
   for (const src of order) {
     last = await inner(withQuery(request, { ...q, movieId: src.part, seasonId: src.season }), h);
