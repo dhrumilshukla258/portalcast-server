@@ -470,11 +470,22 @@ impl Live {
         let name = slot.with(|c| c.allowed(asked).map(String::from));
         let name = name.ok_or_else(gone)?.filter(|n| plays && !n.is_empty());
         let Some(name) = name else {
+            let is_own = slot.with(|c| c.is_own_playlist()).unwrap_or(false);
+            let is_known_own = is_own && master.is_none();
             let mut got = match master {
                 Some(master) => master,
                 None => play.fetch(&play.master).await?,
             };
-            if matches!(got.status.as_u16(), 301 | 302 | 403) {
+            if is_known_own {
+                // As for a variant: a page's lines would take the place of the segments.
+                if !got.is_playlist() {
+                    got = play.fetch(&play.master).await?;
+                    if !got.is_playlist() {
+                        return Err(play.none_twice(got.status));
+                    }
+                    slot.with(|c| c.moved(&got.from));
+                }
+            } else if matches!(got.status.as_u16(), 301 | 302 | 403) {
                 got = play.fetch(&play.master).await?;
                 slot.with(|c| c.moved(&got.from));
             }
@@ -703,8 +714,8 @@ impl Play<'_> {
         Wrong::Node(why)
     }
 
-    /// A variant that is no playlist, before and after the master was read again. The provider's 5xx is passed
-    /// on; its 4xx is not about the app's link.
+    /// A playlist of segments that is none, twice. The provider's 5xx is passed on; its 4xx is not about the
+    /// app's link.
     fn none_twice(&self, status: StatusCode) -> Wrong {
         if status.is_server_error() {
             return Wrong::Upstream(status.as_u16());
@@ -1356,26 +1367,26 @@ mod tests {
         assert_eq!(last, [Ok(500)], "nor is it left later");
     }
 
-    /// A provider that fails for a moment: the app gets the error, and the segments it has stay known.
+    /// A provider that fails for a moment: the app gets the error, and the segments it has stay known, of a
+    /// variant and of a channel that is its own playlist.
     #[tokio::test]
     async fn an_error_page_is_no_playlist() {
         let all = recorded();
         let setup = set_up(&all, &all["scenarios"][0]["head"]).await;
         let master = json!({ "text": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n" });
         let pages = |variant: Value| {
-            *setup.provider.pages.lock().unwrap() =
-                json!({ "tv.invalid/x": master, "tv.invalid/v.m3u8": variant });
+            *setup.provider.pages.lock().unwrap() = json!({ "tv.invalid/x": master, "tv.invalid/v.m3u8": variant, "tv.invalid/own": variant });
         };
         let live = Live::default();
-        let cmd = "http://tv.invalid/x";
-        let known = || {
-            live.slot(cmd)
-                .with(|c| c.segment(50, Some("v.m3u8")))
-                .flatten()
+        let (cmd, own) = ("http://tv.invalid/x", "http://tv.invalid/own");
+        let known = |cmd: &str, list: &str| {
+            let place = live.slot(cmd).with(|c| c.segment(50, Some(list)));
+            place.flatten().is_some()
         };
         pages(json!({ "text": "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:50\n#EXTINF:4,\na.ts\n" }));
         assert_eq!(played_at_once(&live, &setup, &[cmd]).await, [Ok(200)]);
-        assert!(known().is_some());
+        assert_eq!(asked_at_once(&live, &setup, &[own]).await, [Ok(200)]);
+        assert!(known(cmd, "v.m3u8") && known(own, ""));
         for (page, status) in [
             (json!({ "status": 503, "text": "busy" }), 503),
             (json!({ "status": 403, "text": "no" }), 502),
@@ -1386,7 +1397,11 @@ mod tests {
             pages(page.clone());
             let got = played_at_once(&live, &setup, &[cmd]).await;
             assert_eq!(got, [Ok(status)], "{page}");
-            assert!(known().is_some(), "{page}");
+            setup.provider.asked.lock().unwrap().clear();
+            let got = asked_at_once(&live, &setup, &[own]).await;
+            assert_eq!(got, [Ok(status)], "{page}");
+            assert_eq!(setup.provider.asked.lock().unwrap().len(), 2, "{page}");
+            assert!(known(cmd, "v.m3u8") && known(own, ""), "{page}");
         }
     }
 

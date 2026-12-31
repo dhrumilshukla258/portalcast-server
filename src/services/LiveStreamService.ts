@@ -96,8 +96,8 @@ const isPlaylist = (res: { status: number; data: unknown }): boolean =>
   res.status >= 200 && res.status < 300 && String(res.data).trim().startsWith("#EXTM3U");
 
 /**
- * A variant that is no playlist, before and after the master was read again. Players ask again after a 5xx, and stop
- * at a playlist that is none, or at a 4xx, which says that their own link is over: the provider's is not about that.
+ * A playlist of segments that is none, twice. Players ask again after a 5xx, and stop at a playlist that is none, or
+ * at a 4xx, which says that their own link is over: the provider's is not about that.
  */
 function noneTwice(status: number): { error: string; code: number } {
   const code = status >= 500 && status < 600 ? status : 502;
@@ -214,7 +214,8 @@ export class LiveStreamService {
       `[LiveStreamService] getPlaylist called (play=${play}, variant=${subpathQuery ? "yes" : "no"})`,
     );
     try {
-      if (!this.cache.get(cmd)) {
+      const isNew = !this.cache.get(cmd);
+      if (isNew) {
         await this.populateCache(cmd);
       }
       const record: CacheRecord | undefined = this.cache.get(cmd);
@@ -349,7 +350,16 @@ export class LiveStreamService {
           .getProvider()
           .getChannelLink(cmd)
           .then((res) => res.js.cmd);
-        const res = await fetchPlaylist(masterUrl);
+        // A known channel that is its own playlist.
+        const isOwn = !isNew && record.offered.size === 0;
+        let res = await fetchPlaylist(masterUrl, isOwn);
+        if (isOwn && !isPlaylist(res)) {
+          // As for a variant: a page's lines would take the place of the segments.
+          res = await fetchPlaylist(masterUrl, true);
+          if (!isPlaylist(res)) return noneTwice(res.status);
+          const finalUrl = res.request?.res?.responseUrl || masterUrl;
+          record.baseUrl = finalUrl.substring(0, finalUrl.lastIndexOf("/") + 1);
+        }
 
         if (res.status < 200 || res.status >= 300) {
           return { error: `Upstream Error ${res.status}`, code: res.status };
