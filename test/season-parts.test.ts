@@ -182,3 +182,8 @@ test("copies of one title spelled with different punctuation share a key (Golmaa
   // A name of punctuation only keeps it.
   assert.equal(groupKeyFor("movie", "...", "", null).startsWith("movie:"), true);
 });
+
+test("specials keep season 0 beside a part that numbers from 1", () => {
+  const out = numberSeasons({ id: "1", name: "Mom : Seasons 03 To 08", quality: 0, seasons: [season("a", 0), season("b", 1)] });
+  assert.deepEqual(out.map((s) => s.n), [0, 3]);
+});

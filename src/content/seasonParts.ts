@@ -165,11 +165,11 @@ export function numberSeasons(part: PartSeasons): { n: number; item: any }[] {
   const nums = items.map(providerSeasonNumber);
   if (marker && marker.to === marker.from && items.length === 1) return [{ n: marker.from, item: items[0] }];
   if (marker && marker.to !== marker.from && items.length > 0 && nums.every((n) => n != null)) {
-    const min = Math.min(...(nums as number[]));
+    const min = Math.min(...(nums as number[]).filter((n) => n > 0)); // season 0 (specials) stays where it is
     const max = Math.max(...(nums as number[]));
     let shift = min < marker.from ? marker.from - min : 0;
     if (shift && part.seasonCount && max <= part.seasonCount && max + shift > part.seasonCount) shift = 0;
-    return items.map((item, i) => ({ n: (nums[i] as number) + shift, item }));
+    return items.map((item, i) => ({ n: nums[i] === 0 ? 0 : (nums[i] as number) + shift, item }));
   }
   return items.flatMap((item, i) => (nums[i] == null ? [] : [{ n: nums[i] as number, item }]));
 }
