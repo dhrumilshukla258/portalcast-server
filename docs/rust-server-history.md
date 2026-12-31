@@ -1697,11 +1697,13 @@ the title is shown. Test: `an_answer_that_is_no_list_is_a_failed_one`. Not compi
 
 2026-12-31, relays and connections to the provider. Not compiled or run when this was written.
 - A link-local address is nobody's provider or guide, in both programs, from the first lookup on. With streams from the home network off, a provider whose name has a public IPv4 address does not open the home network to
-  its playlists because the name has a home address too; a public IPv6 address says nothing, for machines at home have one. Tests: `link_local_addresses_are_told_apart`, `a_link_local_address_is_nobodys_provider`,
+  its playlists because the name has a home address too, nor that address itself under another name; a public IPv6 address says nothing, for machines at home have one. Tests: `link_local_addresses_are_told_apart`, `a_link_local_address_is_nobodys_provider`,
   `a_provider_with_a_public_ipv4_address_is_not_at_home`, `test/upstream-guard.test.ts`.
 - A playlist with more than 100,000 addresses, or more than 64 MB of them written in full, gets no links: counted before the first is made, for films, Xtream, M3U and portals. A day in segments of one second has 86,400.
-  Tests: `a_long_playlist_is_not_too_long`, `a_playlist_without_end_gets_no_links`, `one_channel_does_not_move_the_others`, `a_list_longer_than_any_playlist_is_none`.
-- A film from a server that refuses HEAD: a part whose whole size the server does not know (`/*`) is passed on when it ends beyond the size of a playlist; after a look at the beginning the app's range is asked for again;
-  a few bytes from the start (`bytes=0-1`) are asked for by range when the answer has no length. Test: `a_film_of_unknown_size_is_sought_in`.
+  The names a live channel's segments are kept by may hold 128 MB. Tests: `a_long_playlist_is_not_too_long`, `a_signed_playlist_is_not_too_long`, `the_names_of_a_days_segments_are_not_too_long`,
+  `a_playlist_without_end_gets_no_links`, `one_channel_does_not_move_the_others`, `a_list_longer_than_any_playlist_is_none`.
+- A film from a server that refuses HEAD: a part whose whole size the server does not know (`/*`) is passed on when it ends beyond the size of a playlist; after a look at the beginning the app's range is cut out of that answer, or asked for again when it has no length;
+  a few bytes from the start (`bytes=0-1`) are asked for by range when the answer has no length. Tests: `a_film_of_unknown_size_is_sought_in`,
+  `a_range_is_cut_out_of_the_whole_without_a_third_request`.
 - Requests to a provider's account try its addresses as the relays do, a new one each 250 ms, not after 5 s, and connecting ends with the caller's time limit, as with axios, not after 130 s. Test:
   `an_address_that_does_not_answer_holds_nobody_up` (Linux).
