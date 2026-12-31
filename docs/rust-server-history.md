@@ -1732,3 +1732,6 @@ and a portal with series of its own is not warmed up after it. Tests: `no_list_o
 To be recorded again: gen-provider-stalker, gen-list-routes. Not compiled or run when this was written.
 2026-12-31: a title hidden while the clock was ahead keeps what viewers have of it for a whole week from when that is seen: its note is moved to now, and the provider is asked after that week, not at once. A `secret.key` saved with a
 byte order mark is read as Node reads it. Tests: `progress_of_a_title_hidden_with_a_clock_ahead_stays_a_week`, `a_new_install_gets_a_key_file_and_keeps_it`. Not compiled or run when this was written.
+2026-12-31, checked: the first run (kiln 7944) found three things. Bytes after a packed answer that begin no other one, fewer than a head has, passed as one cut short: a fault now, as in Node. The rule for channels without a guide whose
+time was noted by a clock that was ahead is in Node too (`src/content/epg.ts`, `skipEmpty`; gen-guide-download recorded again: one more channel asked in one case). A test of the online lists counted wrong. gen-provider-stalker and
+gen-list-routes are recorded again too. After that kiln 7953 (linux) and 7954 (rust-linux, 968 tests) passed. Nothing of this has run on the NAS yet.
