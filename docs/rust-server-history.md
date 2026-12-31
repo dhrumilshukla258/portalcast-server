@@ -1588,3 +1588,8 @@ or a virtual category, nor into the subtitle log; the live relay resolves segmen
 playlist that breaks off, a subtitle zip, a download check, the IMDb files, a rewritten catalog snapshot and category clean-up where series are kept apart were corrected. `library-scan.json`
 and `match-imdb.json` were changed by hand to what Node now answers; the generators were not run. Tests: `addresses_of_others_are_sealed`, `bad_answers_give_no_league_and_are_asked_once`,
 and in `test/`: `sealed-cmd`, `sports`, `season-parts`, `live-subpath`, `m3u`, `subdl`, `download-head`, `series-info-kept`. Not compiled or run when this was written.
+
+2026-12-31, after the review of that batch: where series are kept apart, a flagged item among the films is neither stored as a series nor read past (Node's warm-up and refresh, Rust's warm-up and
+refresh; a page of only such ends the reading), and Rust's refresh of films no longer takes a series' number for a film's. A portal download sends the answer it has just checked instead of asking
+a second time. A sports league that could not be had is asked for again after five minutes. Tests: `a_series_among_the_films_is_left_alone_where_series_are_apart`,
+`bad_answers_give_no_league_and_are_asked_once`, and in `test/`: `series-info-kept`, `download-head`, `sports`. Rust not compiled or run when this was written.
