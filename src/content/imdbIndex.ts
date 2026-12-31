@@ -202,17 +202,19 @@ function workerMain(): void {
       // One row per title: its people as 32-bit name hashes, packed (directors first, then
       // cast; the first number counts the directors). A row per credit was 180 MB.
       const order = new Float64Array(pairs.n);
-      for (let i = 0; i < pairs.n; i++) order[i] = pairs.t[i] * 8388608 + i; // title, then read order
+      // Above any number of pairs; title ids stay below it too, so the sum is exact.
+      const SPAN = 2 ** 26;
+      for (let i = 0; i < pairs.n; i++) order[i] = pairs.t[i] * SPAN + i; // title, then read order
       order.sort();
       await exec("CREATE TABLE credits (id INTEGER PRIMARY KEY, d BLOB NOT NULL);");
       await run("BEGIN");
       const credits = batch("credits", 2, 300);
       let written = 0;
       for (let i = 0; i < order.length;) {
-        const t = Math.floor(order[i] / 8388608);
+        const t = Math.floor(order[i] / SPAN);
         const dirs: number[] = [], cast: number[] = [];
-        for (; i < order.length && Math.floor(order[i] / 8388608) === t; i++) {
-          const j = order[i] % 8388608, h = needed.get(pairs.p[j]);
+        for (; i < order.length && Math.floor(order[i] / SPAN) === t; i++) {
+          const j = order[i] % SPAN, h = needed.get(pairs.p[j]);
           if (!h) continue;
           const list = pairs.r[j] === 1 ? dirs : cast;
           if (!list.includes(h)) list.push(h);
@@ -327,8 +329,7 @@ export function onlyTagsLeft(leftover: string): boolean {
   for (let i = 0; i < rest.length; i++) {
     const w = rest[i];
     if (YEAR.test(w) || /^s\d{1,2}(e\d{1,3})?$/.test(w) || /^e\d{1,3}$/.test(w) || w === "to" || w === "current" || w === "complete") continue;
-    if (MARK_WORDS.has(w) && /^\d{1,3}$/.test(rest[i + 1] ?? "")) { i++; continue; }
-    if (/^(i{1,3}|iv|v|vi{0,3}|ix|x)$/.test(w) && MARK_WORDS.has(rest[i - 1] ?? "")) continue;
+    if (MARK_WORDS.has(w) && /^(\d{1,3}|i{1,3}|iv|v|vi{0,3}|ix|x)$/.test(rest[i + 1] ?? "")) { i++; continue; }
     return false;
   }
   return true;

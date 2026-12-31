@@ -33,7 +33,9 @@ export async function syncImdbRatings(force = false): Promise<void> {
   const found: [string, number, number][] = [];
   try {
     const res = await axios.get(URL, { responseType: "stream", timeout: 120000 });
-    const lines = readline.createInterface({ input: res.data.pipe(zlib.createGunzip()), crlfDelay: Infinity });
+    const gunzip = zlib.createGunzip();
+    res.data.on("error", (e: Error) => gunzip.destroy(e)); // pipe() does not pass it on: the loop would wait for good
+    const lines = readline.createInterface({ input: res.data.pipe(gunzip), crlfDelay: Infinity });
     for await (const line of lines) {
       const tab = line.indexOf("\t");
       const id = line.slice(0, tab);
