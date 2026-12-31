@@ -14,6 +14,7 @@ import axios from "axios";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { ContentCache } from "@/models/ContentCache";
 import { addressAlone, stalkerApi } from "@/providers/stalker";
+import { contentDisposition, endingOf } from "@/infra/downloadName";
 import { Readable } from "stream";
 import { XtreamCache } from "@/models/XtreamCache";
 import { ContentOverride } from "@/models/ContentOverride";
@@ -102,13 +103,7 @@ export const downloadRoutes: ServerRoute[] = [
         const isSeries = downloadPayload.isSeries ? "1" : undefined;
         const title = downloadPayload.title;
 
-        // Sanitize the title for use as a filename (strip path-unsafe characters), falling
-        // back to `movie_<id>`/`episode_<id>` when no title was supplied.
-        const buildFilename = (isSeriesFlag: boolean, ext: string) => {
-          const safeTitle = title ? title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "").trim() : "";
-          const base = safeTitle || `${isSeriesFlag ? "episode" : "movie"}_${id}`;
-          return `${base}.${ext}`;
-        };
+        const disposition = (isSeriesFlag: boolean, ext: string) => contentDisposition(title, isSeriesFlag, id, ext);
 
         const provider = serverManager.getProvider();
 
@@ -125,7 +120,7 @@ export const downloadRoutes: ServerRoute[] = [
             const value = found.file.headers[name];
             if (value) answer.header(name, String(value));
           }
-          return answer.header("Content-Disposition", `attachment; filename="${buildFilename(isEpisode, found.ending)}"`);
+          return answer.header("Content-Disposition", disposition(isEpisode, found.ending));
         }
 
         // If direct resolution parameters are provided
@@ -194,10 +189,10 @@ export const downloadRoutes: ServerRoute[] = [
                     // HLS-backed VOD: the playlist alone isn't a playable file, so stream every
                     // media segment through in order, one at a time, without buffering server-side.
                     const segmentUrls = await resolveHlsSegmentUrls(resolvedUrl, config.headers, config.params);
-                    const filename = buildFilename(isSeriesBool, "ts");
+                    const named = disposition(isSeriesBool, "ts");
                     return h.response(Readable.from(streamHlsSegments(segmentUrls, config.headers, config.params), { objectMode: false }))
                       .header("Content-Type", "video/mp2t")
-                      .header("Content-Disposition", `attachment; filename="${filename}"`)
+                      .header("Content-Disposition", named)
                       .code(200);
                   }
 
@@ -223,9 +218,8 @@ export const downloadRoutes: ServerRoute[] = [
                       proxyResponse.header(key, value.toString());
                     }
                   }
-                  const urlExt = resolvedUrl.split("?")[0].split(".").pop();
-                  const ext = urlExt && urlExt.length <= 4 ? urlExt : "mp4";
-                  proxyResponse.header("Content-Disposition", `attachment; filename="${buildFilename(isSeriesBool, ext)}"`);
+                  const ext = endingOf(resolvedUrl);
+                  proxyResponse.header("Content-Disposition", disposition(isSeriesBool, ext));
                   proxyResponse.code(response.status);
                   return proxyResponse;
                 }
@@ -261,10 +255,10 @@ export const downloadRoutes: ServerRoute[] = [
               // saving the bare playlist (which isn't a playable file on its own).
               if (playUrl.includes(".m3u8") || playUrl.includes("index.m3u8")) {
                 const segmentUrls = await resolveHlsSegmentUrls(playUrl, config.headers, config.params);
-                const filename = buildFilename(isSeriesBool, "ts");
+                const named = disposition(isSeriesBool, "ts");
                 return h.response(Readable.from(streamHlsSegments(segmentUrls, config.headers, config.params), { objectMode: false }))
                   .header("Content-Type", "video/mp2t")
-                  .header("Content-Disposition", `attachment; filename="${filename}"`)
+                  .header("Content-Disposition", named)
                   .code(200);
               } else {
                 // Otherwise stream the play link direct file
@@ -285,9 +279,8 @@ export const downloadRoutes: ServerRoute[] = [
                     proxyResponse.header(key, value.toString());
                   }
                 }
-                const urlExt = playUrl.split("?")[0].split(".").pop();
-                const ext = urlExt && urlExt.length <= 4 ? urlExt : "mp4";
-                proxyResponse.header("Content-Disposition", `attachment; filename="${buildFilename(isSeriesBool, ext)}"`);
+                const ext = endingOf(playUrl);
+                proxyResponse.header("Content-Disposition", disposition(isSeriesBool, ext));
                 proxyResponse.code(response.status);
                 return proxyResponse;
               }
@@ -308,10 +301,10 @@ export const downloadRoutes: ServerRoute[] = [
 
               if (playUrl.includes(".m3u8")) {
                 const segmentUrls = await resolveHlsSegmentUrls(playUrl, directHeaders, {});
-                const filename = buildFilename(isSeriesBoolTop, "ts");
+                const named = disposition(isSeriesBoolTop, "ts");
                 return h.response(Readable.from(streamHlsSegments(segmentUrls, directHeaders, {}), { objectMode: false }))
                   .header("Content-Type", "video/mp2t")
-                  .header("Content-Disposition", `attachment; filename="${filename}"`)
+                  .header("Content-Disposition", named)
                   .code(200);
               }
 
@@ -331,9 +324,8 @@ export const downloadRoutes: ServerRoute[] = [
                   proxyResponse.header(key, value.toString());
                 }
               }
-              const urlExt = playUrl.split("?")[0].split(".").pop();
-              const ext = urlExt && urlExt.length <= 4 ? urlExt : "mp4";
-              proxyResponse.header("Content-Disposition", `attachment; filename="${buildFilename(isSeriesBoolTop, ext)}"`);
+              const ext = endingOf(playUrl);
+              proxyResponse.header("Content-Disposition", disposition(isSeriesBoolTop, ext));
               proxyResponse.code(response.status);
               return proxyResponse;
             }
@@ -404,9 +396,8 @@ export const downloadRoutes: ServerRoute[] = [
           }
         }
         const isSeriesFlag = isSeries === "1" || isSeries === "true";
-        const urlExt = targetUrl.split("?")[0].split(".").pop();
-        const ext = urlExt && urlExt.length <= 4 ? urlExt : "mp4";
-        proxyResponse.header("Content-Disposition", `attachment; filename="${buildFilename(isSeriesFlag, ext)}"`);
+        const ext = endingOf(targetUrl);
+        proxyResponse.header("Content-Disposition", disposition(isSeriesFlag, ext));
 
         proxyResponse.code(response.status);
         return proxyResponse;
