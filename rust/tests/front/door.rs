@@ -336,7 +336,7 @@ fn what_nobody_can_read_leaves_a_trace() {
         assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
         let answer = ask("/", "Host: [\r\n", "203.0.113.10");
         assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
-        let answer = ask("/%zz", "", "192.168.1.20, 10.0.0.3");
+        let answer = ask("/%zz", "", "10.0.0.3, 192.168.1.20");
         assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
     }
     assert!(is_banned("203.0.113.9"));

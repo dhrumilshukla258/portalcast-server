@@ -1,6 +1,6 @@
 //! The real client address, exactly as src/infra/clientIp.ts finds it: the socket address,
 //! or, when that is a trusted proxy (TRUSTED_PROXIES), the last X-Forwarded-For hop that is not.
-//! All of them trusted (a client at home, with "private"): the first hop, the one farthest away.
+//! All of them trusted (a client at home, with "private"): the last hop, which our own proxy wrote.
 //!
 //!   ""                       never trust the header (default)
 //!   "private"                trust loopback and RFC1918 / link-local / ULA peers
@@ -143,7 +143,7 @@ impl TrustedProxies {
                 return hop.clone();
             }
         }
-        chain.into_iter().next().unwrap_or(remote)
+        chain.into_iter().next_back().unwrap_or(remote)
     }
 }
 
@@ -183,7 +183,7 @@ mod tests {
         let t = TrustedProxies::parse("private");
         let from = |forwarded: &[&str]| t.client_ip("172.18.0.2", forwarded.iter().copied());
         assert_eq!(from(&["192.168.1.20"]), "192.168.1.20");
-        assert_eq!(from(&["::ffff:192.168.1.21, 10.0.0.3"]), "192.168.1.21");
+        assert_eq!(from(&["192.168.1.21, ::ffff:10.0.0.3"]), "10.0.0.3");
         assert_eq!(from(&["junk, fe80::1%eth0", "fd00::7"]), "fd00::7");
         // Always one that is trusted, so never banned.
         assert!(t.trusts(&from(&["192.168.1.20, 10.0.0.3"])));

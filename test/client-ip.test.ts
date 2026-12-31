@@ -9,7 +9,7 @@ const from = (forwarded?: string | string[], remoteAddress = "172.18.0.2") =>
 
 test("clients at home behind the proxy are told apart", () => {
   assert.equal(from("192.168.1.20"), "192.168.1.20");
-  assert.equal(from("::ffff:192.168.1.21, 10.0.0.3"), "192.168.1.21");
+  assert.equal(from("192.168.1.21, ::ffff:10.0.0.3"), "10.0.0.3", "what our own proxy wrote");
   assert.equal(from(["junk, fe80::1%eth0", "fd00::7"]), "fd00::7");
   // Always one that is trusted, so never banned.
   assert.equal(isTrustedProxy(from("192.168.1.20, 10.0.0.3")), true);
