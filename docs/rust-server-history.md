@@ -1735,3 +1735,5 @@ byte order mark is read as Node reads it. Tests: `progress_of_a_title_hidden_wit
 2026-12-31, checked: the first run (kiln 7944) found three things. Bytes after a packed answer that begin no other one, fewer than a head has, passed as one cut short: a fault now, as in Node. The rule for channels without a guide whose
 time was noted by a clock that was ahead is in Node too (`src/content/epg.ts`, `skipEmpty`; gen-guide-download recorded again: one more channel asked in one case). A test of the online lists counted wrong. gen-provider-stalker and
 gen-list-routes are recorded again too. After that kiln 7953 (linux) and 7954 (rust-linux, 968 tests) passed. Nothing of this has run on the NAS yet.
+
+2027-01-01, for the release: each hop of X-Forwarded-For is read on its own, as Node does; one that is no text no longer hides the others. Test: `the_access_log_names_the_client`.

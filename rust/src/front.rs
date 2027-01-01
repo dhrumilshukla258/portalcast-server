@@ -1925,7 +1925,8 @@ fn client_of(headers: &HeaderMap, security: &Security, peer: IpAddr) -> String {
     let forwarded = headers
         .get_all("x-forwarded-for")
         .iter()
-        .filter_map(|v| v.to_str().ok());
+        .flat_map(|v| v.as_bytes().split(|&b| b == b','))
+        .map(|hop| std::str::from_utf8(hop).unwrap_or(""));
     security.client_ip(&peer.to_string(), forwarded)
 }
 

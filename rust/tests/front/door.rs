@@ -300,13 +300,17 @@ fn the_access_log_names_the_client() {
     // Read as another path: how it was sent is there too.
     let sent = format!("GET /m%6Fvies/2 HTTP/1.1\r\n{forwarded}");
     exchange(front.port, &sent, "");
-    let lines = logged(&front, 3);
+    // A hop that is no text leaves the others as they are.
+    let non_ascii = "GET /movies/3 HTTP/1.1\r\nX-Forwarded-For: caf\u{e9}, 203.0.113.9\r\n";
+    exchange(front.port, non_ascii, "");
+    let lines = logged(&front, 4);
     let starts = [
         "203.0.113.9: GET /movies/1 --> 200 (",
         "203.0.113.9: GET /m%6Fvies/2 is read as /movies/2",
         "203.0.113.9: GET /movies/2 --> 200 (",
+        "203.0.113.9: GET /movies/3 --> 200 (",
     ];
-    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines.len(), 4, "{lines:?}");
     for (line, start) in lines.iter().zip(starts) {
         assert!(line.starts_with(start), "{lines:?}");
     }
